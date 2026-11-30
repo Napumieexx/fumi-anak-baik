@@ -123,7 +123,7 @@ class FumiSearchCommands(commands.Cog):
             print(f"[Fumi Search] {type(exc).__name__}: {exc}")
             await ctx.reply("⚠️ Pencarian gagal karena kesalahan internal.", mention_author=False)
 
-    @commands.command(name="search", aliases=["find"])
+    @commands.command(name="sc", aliases=["find"])
     async def search(self, ctx, *, query: str = ""):
         """Cari informasi di web. Contoh: !search berita teknologi terbaru"""
         await self._send_search(ctx, query, title="🔎 Fumi Web Search")
