@@ -92,6 +92,9 @@ class FumiBot(commands.Bot):
         # Muat fitur Delete Messages
         await self.load_extension("delete_messages")
 
+        # Muat Fumi AI (AI Chat + mention + riwayat SQLite)
+        await self.load_extension("ai_core.cog")
+
 bot = FumiBot(
     command_prefix="!",
     intents=intents
