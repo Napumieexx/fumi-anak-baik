@@ -3,3 +3,4 @@ davey==0.1.6
 python-dotenv
 rapidfuzz
 aiohttp>=3.9.0
+aiosqlite>=0.20.0
