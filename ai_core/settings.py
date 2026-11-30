@@ -4,17 +4,20 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
 def _int_env(name: str, default: int) -> int:
     try:
         return int(os.getenv(name, str(default)))
     except (TypeError, ValueError):
         return default
 
+
 def _float_env(name: str, default: float) -> float:
     try:
         return float(os.getenv(name, str(default)))
     except (TypeError, ValueError):
         return default
+
 
 def _channel_ids() -> set[int]:
     raw = os.getenv("AI_ALLOWED_CHANNEL_IDS", "").strip()
@@ -27,10 +30,13 @@ def _channel_ids() -> set[int]:
             result.add(int(item))
     return result
 
+
 @dataclass(frozen=True)
 class AISettings:
     gemini_api_key: str
     gemini_model: str
+    openrouter_api_key: str
+    openrouter_model: str
     tavily_api_key: str
     max_history_messages: int
     max_output_tokens: int
@@ -38,10 +44,13 @@ class AISettings:
     allowed_channel_ids: set[int]
     system_prompt: str
 
+
 def load_settings() -> AISettings:
     return AISettings(
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
+        openrouter_api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
+        openrouter_model=os.getenv("OPENROUTER_MODEL", "openrouter/free").strip(),
         tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
         max_history_messages=max(2, min(_int_env("AI_MAX_HISTORY_MESSAGES", 12), 30)),
         max_output_tokens=max(200, min(_int_env("AI_MAX_OUTPUT_TOKENS", 1200), 4000)),
