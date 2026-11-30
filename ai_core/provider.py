@@ -1,74 +1,91 @@
 import aiohttp
-from .settings import ProviderConfig, AISettings
+from .settings import AISettings
 
 class AIProviderError(RuntimeError):
     pass
 
 class ProviderManager:
+    """Gemini Developer API client using the native generateContent REST endpoint."""
+
     def __init__(self, settings: AISettings, session: aiohttp.ClientSession):
         self.settings = settings
         self.session = session
 
-    def _available(self, provider: ProviderConfig) -> bool:
-        return bool(provider.api_key and provider.base_url and provider.model)
+    async def generate(self, history: list[dict], question: str) -> tuple[str, str]:
+        api_key = self.settings.gemini_api_key
+        model = self.settings.gemini_model
 
-    async def _request(self, provider: ProviderConfig, messages: list[dict]) -> str:
-        url = provider.base_url.rstrip("/") + "/chat/completions"
+        if not api_key:
+            raise AIProviderError(
+                "GEMINI_API_KEY belum diisi pada Environment Variables FadeHost."
+            )
+        if not model:
+            raise AIProviderError("GEMINI_MODEL belum diisi.")
+
+        contents = []
+        for item in history:
+            role = item.get("role")
+            content = item.get("content", "")
+            if role not in ("user", "assistant") or not isinstance(content, str):
+                continue
+            contents.append({
+                "role": "user" if role == "user" else "model",
+                "parts": [{"text": content}]
+            })
+        contents.append({
+            "role": "user",
+            "parts": [{"text": question}]
+        })
+
+        url = (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent"
+        )
         headers = {
-            "Authorization": f"Bearer {provider.api_key}",
+            "x-goog-api-key": api_key,
             "Content-Type": "application/json",
         }
         payload = {
-            "model": provider.model,
-            "messages": messages,
-            "temperature": self.settings.temperature,
-            "max_tokens": self.settings.max_output_tokens,
+            "systemInstruction": {
+                "parts": [{"text": self.settings.system_prompt}]
+            },
+            "contents": contents,
+            "generationConfig": {
+                "temperature": self.settings.temperature,
+                "maxOutputTokens": self.settings.max_output_tokens,
+            },
         }
+
         try:
             async with self.session.post(url, headers=headers, json=payload) as response:
                 body = await response.text()
                 if response.status >= 400:
-                    # Avoid printing credentials or full request headers.
+                    # Never include the API key in error output.
                     raise AIProviderError(
-                        f"{provider.name} provider HTTP {response.status}: {body[:500]}"
+                        f"Gemini API HTTP {response.status}: {body[:700]}"
                     )
                 try:
                     data = await response.json(content_type=None)
-                    content = data["choices"][0]["message"]["content"]
+                    parts = data["candidates"][0]["content"]["parts"]
+                    answer = "\n".join(
+                        part.get("text", "")
+                        for part in parts
+                        if isinstance(part, dict) and isinstance(part.get("text"), str)
+                    ).strip()
                 except (ValueError, KeyError, IndexError, TypeError) as exc:
                     raise AIProviderError(
-                        f"{provider.name} provider returned an unsupported response format."
+                        "Gemini mengembalikan respons kosong atau format yang tidak dikenali."
                     ) from exc
 
-                if isinstance(content, list):
-                    content = "\n".join(
-                        part.get("text", "") for part in content if isinstance(part, dict)
-                    )
-                if not isinstance(content, str) or not content.strip():
-                    raise AIProviderError(f"{provider.name} provider returned an empty answer.")
-                return content.strip()
+                if not answer:
+                    feedback = data.get("promptFeedback", {}).get("blockReason")
+                    if feedback:
+                        raise AIProviderError(
+                            f"Permintaan tidak dapat diproses oleh filter keamanan Gemini ({feedback})."
+                        )
+                    raise AIProviderError("Gemini mengembalikan jawaban kosong.")
+                return answer, "Gemini"
+        except AIProviderError:
+            raise
         except (aiohttp.ClientError, TimeoutError) as exc:
-            raise AIProviderError(f"{provider.name} provider connection failed: {exc}") from exc
-
-    async def generate(self, history: list[dict], question: str) -> tuple[str, str]:
-        messages = [{"role": "system", "content": self.settings.system_prompt}]
-        messages.extend(history)
-        messages.append({"role": "user", "content": question})
-
-        providers = [self.settings.primary, self.settings.fallback]
-        errors = []
-        for provider in providers:
-            if not self._available(provider):
-                continue
-            try:
-                answer = await self._request(provider, messages)
-                return answer, provider.name
-            except AIProviderError as exc:
-                errors.append(str(exc))
-
-        if not errors:
-            raise AIProviderError(
-                "Belum ada provider AI yang dikonfigurasi. Isi OPENAI_API_KEY dan OPENAI_MODEL, "
-                "atau konfigurasi FALLBACK_API_KEY, FALLBACK_BASE_URL, dan FALLBACK_MODEL."
-            )
-        raise AIProviderError("Semua provider AI gagal. " + " | ".join(errors))
+            raise AIProviderError(f"Koneksi ke Gemini gagal: {exc}") from exc
