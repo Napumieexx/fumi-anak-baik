@@ -28,16 +28,9 @@ def _channel_ids() -> set[int]:
     return result
 
 @dataclass(frozen=True)
-class ProviderConfig:
-    name: str
-    api_key: str
-    base_url: str
-    model: str
-
-@dataclass(frozen=True)
 class AISettings:
-    primary: ProviderConfig
-    fallback: ProviderConfig
+    gemini_api_key: str
+    gemini_model: str
     max_history_messages: int
     max_output_tokens: int
     temperature: float
@@ -46,18 +39,8 @@ class AISettings:
 
 def load_settings() -> AISettings:
     return AISettings(
-        primary=ProviderConfig(
-            name="primary",
-            api_key=os.getenv("OPENAI_API_KEY", "").strip(),
-            base_url=os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/"),
-            model=os.getenv("OPENAI_MODEL", "").strip(),
-        ),
-        fallback=ProviderConfig(
-            name="fallback",
-            api_key=os.getenv("FALLBACK_API_KEY", "").strip(),
-            base_url=os.getenv("FALLBACK_BASE_URL", "").strip().rstrip("/"),
-            model=os.getenv("FALLBACK_MODEL", "").strip(),
-        ),
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip(),
         max_history_messages=max(2, min(_int_env("AI_MAX_HISTORY_MESSAGES", 12), 30)),
         max_output_tokens=max(200, min(_int_env("AI_MAX_OUTPUT_TOKENS", 1200), 4000)),
         temperature=max(0.0, min(_float_env("AI_TEMPERATURE", 0.7), 2.0)),
