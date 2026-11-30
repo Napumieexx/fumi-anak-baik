@@ -15,13 +15,10 @@ from menu import setup_menu
 from rpg import setup_rpg
 
 
-
 # =========================
 # SAFE DAVE DIAGNOSTIC LOGGING
 # =========================
-# discord.gateway emits full Voice WebSocket payloads at DEBUG level. Those
-# payloads can contain credentials/keys, so only allow selected DAVE status
-# messages and binary-opcode metadata through to the FadeHost console.
+# Batasi log gateway agar payload voice yang sensitif tidak ikut tercetak.
 class SafeDaveLogFilter(logging.Filter):
     SAFE_PREFIXES = (
         "Voice websocket binary frame received:",
@@ -49,7 +46,6 @@ def configure_safe_dave_logging():
     logger.setLevel(logging.DEBUG)
     logger.propagate = False
 
-    # Avoid duplicate console output if setup is called again.
     if not any(getattr(handler, "_fumi_dave_handler", False) for handler in logger.handlers):
         handler = logging.StreamHandler()
         handler.setLevel(logging.DEBUG)
@@ -66,7 +62,6 @@ configure_safe_dave_logging()
 # =========================
 # LOAD ENV
 # =========================
-
 load_dotenv()
 
 TOKEN = os.getenv("DISCORD_TOKEN")
@@ -76,31 +71,29 @@ LOG_CHANNEL_ID = os.getenv("LOG_CHANNEL_ID")
 # =========================
 # DISCORD INTENTS
 # =========================
-
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
 
+
 class FumiBot(commands.Bot):
     async def setup_hook(self):
-        # Muat fitur AFK Voice
+        # Fitur utama Fumi
         await self.load_extension("afk_voice")
-
-        # Muat fitur Music
         await self.load_extension("music")
-
-        # Muat fitur Delete Messages
         await self.load_extension("delete_messages")
 
-        # Muat Fumi AI (AI Chat + mention + riwayat SQLite)
+        # Fumi AI: core harus dimuat sebelum fitur pencarian AI.
         await self.load_extension("ai_core.cog")
+        await self.load_extension("ai_core.search")
+
 
 bot = FumiBot(
     command_prefix="!",
     intents=intents
 )
 
-# Daftarkan fitur game dan kuis pada bot yang sama
+# Daftarkan fitur game, kuis, menu, dan RPG.
 setup_games(bot)
 setup_quiz(bot)
 setup_menu(bot)
@@ -110,10 +103,8 @@ setup_rpg(bot)
 # =========================
 # FUNGSI MOD LOG
 # =========================
-
 async def send_mod_log(guild, embed):
     """Mengirim embed ke channel Mod Log."""
-
     if not LOG_CHANNEL_ID:
         print("LOG_CHANNEL_ID belum diatur.")
         return False
@@ -159,7 +150,6 @@ async def send_mod_log(guild, embed):
 # =========================
 # BOT READY
 # =========================
-
 @bot.event
 async def on_ready():
     database.setup_database()
@@ -172,6 +162,7 @@ async def on_ready():
     print("RPG system terdaftar.")
     print("AFK Voice extension aktif.")
     print("Music system aktif (High Quality).")
+    print("Fumi AI core dan search extension aktif.")
 
     if LOG_CHANNEL_ID:
         print(f"Mod Log dikonfigurasi: {LOG_CHANNEL_ID}")
@@ -182,24 +173,21 @@ async def on_ready():
 # =========================
 # MESSAGE DETECTOR
 # =========================
-
 @bot.event
 async def on_message(message):
-
-    # Abaikan pesan dari bot
+    # Abaikan pesan dari bot.
     if message.author.bot:
         return
 
-    # Deteksi hanya pesan dari server Discord
+    # Pesan DM tidak ikut moderation detector, tetapi command tetap diproses.
     if message.guild is None:
         await bot.process_commands(message)
         return
 
     detected = detect_words(message.content)
 
-    # Pengecualian untuk cerita tentang hewan
+    # Pengecualian untuk cerita tentang hewan.
     text_lower = message.content.lower()
-
     animal_context = [
         "dikejar sama anjing",
         "dikejar anjing",
@@ -219,40 +207,25 @@ async def on_message(message):
         ]
 
     if detected:
-
-        # =========================
         # HITUNG SCORE
-        # =========================
-
         if config.COUNT_DUPLICATE_WORDS:
-            total_score = sum(
-                item["score"] for item in detected
-            )
+            total_score = sum(item["score"] for item in detected)
         else:
             unique_words = {}
-
             for item in detected:
                 matched = item["matched"]
-
                 if matched not in unique_words:
                     unique_words[matched] = item["score"]
-
             total_score = sum(unique_words.values())
 
-        # =========================
         # SIMPAN KE DATABASE
-        # =========================
-
         score, violations = database.add_violation(
             message.author.id,
             str(message.author),
             total_score
         )
 
-        # =========================
         # HAPUS PESAN
-        # =========================
-
         try:
             await message.delete()
         except discord.Forbidden:
@@ -262,12 +235,8 @@ async def on_message(message):
         except discord.HTTPException as error:
             print(f"Gagal menghapus pesan: {error}")
 
-        # =========================
         # TENTUKAN WARNING
-        # =========================
-
         warning_number = None
-
         if score <= config.WARNING_1_MAX:
             warning_number = 1
         elif score <= config.WARNING_2_MAX:
@@ -275,10 +244,7 @@ async def on_message(message):
         elif score <= config.WARNING_3_MAX:
             warning_number = 3
 
-        # =========================
         # TIMEOUT
-        # =========================
-
         timeout_status = "Tidak diperlukan"
 
         if score >= config.TIMEOUT_SCORE:
@@ -287,49 +253,35 @@ async def on_message(message):
                     timedelta(minutes=config.TIMEOUT_MINUTES),
                     reason="Melewati batas skor pelanggaran."
                 )
-
-                timeout_status = (
-                    f"Berhasil ({config.TIMEOUT_MINUTES} menit)"
-                )
-
+                timeout_status = f"Berhasil ({config.TIMEOUT_MINUTES} menit)"
                 warning_text = (
                     f"⚠️ {message.author.mention} "
-                    f"kamu mendapatkan **TIMEOUT "
-                    f"{config.TIMEOUT_MINUTES} menit**.\n"
+                    f"kamu mendapatkan **TIMEOUT {config.TIMEOUT_MINUTES} menit**.\n"
                     f"Skor pelanggaran: **{score}**"
                 )
-
             except discord.Forbidden:
                 timeout_status = "Gagal: izin tidak cukup"
-
                 warning_text = (
                     f"⚠️ {message.author.mention} "
                     f"skormu sudah mencapai **{score}**.\n"
                     "Bot tidak memiliki izin untuk memberikan timeout."
                 )
-
             except discord.HTTPException as error:
                 timeout_status = f"Gagal: {error.code}"
-
                 warning_text = (
                     f"⚠️ {message.author.mention} "
                     f"skormu sudah mencapai **{score}**.\n"
                     "Terjadi kesalahan saat memberikan timeout."
                 )
-
         else:
             warning_text = (
-                f"⚠️ {message.author.mention} "
-                "pesanmu melanggar aturan.\n"
+                f"⚠️ {message.author.mention} pesanmu melanggar aturan.\n"
                 f"Skor pelanggaran bertambah **+{total_score}**.\n"
                 f"Total skor: **{score}**\n"
                 f"Warning: **{warning_number}/3**"
             )
 
-        # =========================
         # KIRIM WARNING
-        # =========================
-
         try:
             await message.channel.send(
                 warning_text,
@@ -340,10 +292,7 @@ async def on_message(message):
         except discord.HTTPException as error:
             print(f"Gagal mengirim warning: {error}")
 
-        # =========================
         # LOG MODERATOR
-        # =========================
-
         detected_names = ", ".join(
             f"{item['matched']} ({item['similarity']:.0f}%)"
             for item in detected
@@ -359,8 +308,7 @@ async def on_message(message):
                 f"**Skor tambahan:** +{total_score}\n"
                 f"**Total skor:** {score}\n"
                 f"**Jumlah pelanggaran:** {violations}\n"
-                f"**Warning:** "
-                f"{warning_number if warning_number is not None else 'Tidak ada'}\n"
+                f"**Warning:** {warning_number if warning_number is not None else 'Tidak ada'}\n"
                 f"**Status timeout:** {timeout_status}\n"
                 f"**Terdeteksi:** {detected_names}"
             ),
@@ -369,17 +317,15 @@ async def on_message(message):
 
         await send_mod_log(message.guild, embed)
 
-    # Tetap proses command seperti !score, game, dan kuis
+    # Tetap proses command seperti !score, game, kuis, dan command AI.
     await bot.process_commands(message)
 
 
 # =========================
 # COMMAND: !score
 # =========================
-
 @bot.command()
 async def score(ctx, member: discord.Member = None):
-
     if member is None:
         member = ctx.author
 
@@ -406,11 +352,9 @@ async def score(ctx, member: discord.Member = None):
 # =========================
 # COMMAND: !reset_score
 # =========================
-
 @bot.command()
 @commands.has_permissions(manage_messages=True)
 async def reset_score(ctx, member: discord.Member):
-
     success = database.reset_score(member.id)
 
     if success:
@@ -428,10 +372,8 @@ async def reset_score(ctx, member: discord.Member):
 # =========================
 # COMMAND: !test
 # =========================
-
 @bot.command()
 async def test(ctx):
-
     await ctx.send(
         "✅ Moderation bot aktif!",
         delete_after=5
@@ -441,31 +383,25 @@ async def test(ctx):
 # =========================
 # ERROR HANDLER
 # =========================
-
 @bot.event
 async def on_command_error(ctx, error):
-
     if isinstance(error, commands.MissingPermissions):
         await ctx.send(
             "❌ Kamu tidak punya izin untuk menggunakan command ini.",
             delete_after=5
         )
-
     elif isinstance(error, commands.MissingRequiredArgument):
         await ctx.send(
             "❌ Format command belum lengkap.",
             delete_after=5
         )
-
     elif isinstance(error, commands.MemberNotFound):
         await ctx.send(
             "❌ Member tidak ditemukan.",
             delete_after=5
         )
-
     elif isinstance(error, commands.CommandNotFound):
         pass
-
     else:
         print(f"Command error: {error}")
 
@@ -473,7 +409,6 @@ async def on_command_error(ctx, error):
 # =========================
 # START BOT
 # =========================
-
 if not TOKEN:
     raise RuntimeError(
         "DISCORD_TOKEN belum ditemukan di environment."
