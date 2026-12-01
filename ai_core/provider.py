@@ -1,6 +1,4 @@
-import asyncio
 import aiohttp
-
 from .settings import AISettings
 
 
@@ -9,55 +7,43 @@ class AIProviderError(RuntimeError):
 
 
 class ProviderManager:
-    """
-    Primary: Gemini Developer API.
-    Fallback: OpenRouter (OpenAI-compatible API), only when Gemini is temporarily unavailable.
-    """
-
-    GEMINI_TEMPORARY_STATUSES = {408, 429, 500, 502, 503, 504}
+    """Gemini primary with Groq automatic fallback; uses REST APIs only."""
 
     def __init__(self, settings: AISettings, session: aiohttp.ClientSession):
         self.settings = settings
         self.session = session
 
-    @staticmethod
-    def _history_to_messages(history: list[dict], system_prompt: str, question: str) -> list[dict]:
-        messages = [{"role": "system", "content": system_prompt}]
-        for item in history:
-            role = item.get("role")
-            content = item.get("content", "")
-            if role in ("user", "assistant") and isinstance(content, str) and content.strip():
-                messages.append({"role": role, "content": content})
-        messages.append({"role": "user", "content": question})
-        return messages
-
     async def generate(self, history: list[dict], question: str) -> tuple[str, str]:
-        # Try Gemini first when configured.
-        if self.settings.gemini_api_key and self.settings.gemini_model:
+        errors: list[str] = []
+
+        if self.settings.gemini_api_key:
             try:
-                return await self._generate_gemini(history, question)
+                answer = await self._generate_gemini(history, question)
+                return answer, "Gemini"
             except AIProviderError as exc:
-                if not getattr(exc, "temporary", False):
-                    raise
-                print(f"[Fumi AI] Gemini sementara tidak tersedia: {exc}. Mencoba fallback.")
+                errors.append(str(exc))
+        else:
+            errors.append("GEMINI_API_KEY belum diisi")
 
-        # Use OpenRouter only if configured.
-        if self.settings.openrouter_api_key:
-            return await self._generate_openrouter(history, question)
+        if self.settings.groq_api_key:
+            try:
+                answer = await self._generate_groq(history, question)
+                return answer, f"Groq ({self.settings.groq_model})"
+            except AIProviderError as exc:
+                errors.append(str(exc))
+        else:
+            errors.append("GROQ_API_KEY belum diisi")
 
-        if not self.settings.gemini_api_key:
-            raise AIProviderError(
-                "GEMINI_API_KEY belum diisi. Isi juga OPENROUTER_API_KEY agar tersedia provider cadangan."
-            )
-
+        # Keep Discord output short and avoid exposing raw upstream JSON.
+        summary = " | ".join(errors)
         raise AIProviderError(
-            "Gemini sedang tidak tersedia dan OPENROUTER_API_KEY belum diisi. "
-            "Tambahkan API key provider cadangan atau coba lagi nanti."
+            "Semua provider AI gagal. Gemini: " + summary[:650]
         )
 
-    async def _generate_gemini(self, history: list[dict], question: str) -> tuple[str, str]:
-        api_key = self.settings.gemini_api_key
+    async def _generate_gemini(self, history: list[dict], question: str) -> str:
         model = self.settings.gemini_model
+        if not model:
+            raise AIProviderError("GEMINI_MODEL belum diisi")
 
         contents = []
         for item in history:
@@ -67,7 +53,7 @@ class ProviderManager:
                 continue
             contents.append({
                 "role": "user" if role == "user" else "model",
-                "parts": [{"text": content}]
+                "parts": [{"text": content}],
             })
         contents.append({"role": "user", "parts": [{"text": question}]})
 
@@ -75,10 +61,6 @@ class ProviderManager:
             "https://generativelanguage.googleapis.com/v1beta/models/"
             f"{model}:generateContent"
         )
-        headers = {
-            "x-goog-api-key": api_key,
-            "Content-Type": "application/json",
-        }
         payload = {
             "systemInstruction": {"parts": [{"text": self.settings.system_prompt}]},
             "contents": contents,
@@ -87,81 +69,68 @@ class ProviderManager:
                 "maxOutputTokens": self.settings.max_output_tokens,
             },
         }
-
         try:
-            async with self.session.post(url, headers=headers, json=payload) as response:
-                body = await response.text()
+            async with self.session.post(
+                url,
+                headers={"x-goog-api-key": self.settings.gemini_api_key},
+                json=payload,
+            ) as response:
                 if response.status >= 400:
-                    error = AIProviderError(f"Gemini API HTTP {response.status}: {body[:500]}")
-                    error.temporary = response.status in self.GEMINI_TEMPORARY_STATUSES
-                    raise error
-
-                try:
-                    data = await response.json(content_type=None)
-                    parts = data["candidates"][0]["content"]["parts"]
-                    answer = "\\n".join(
-                        part.get("text", "")
-                        for part in parts
-                        if isinstance(part, dict) and isinstance(part.get("text"), str)
-                    ).strip()
-                except (ValueError, KeyError, IndexError, TypeError) as exc:
-                    raise AIProviderError(
-                        "Gemini mengembalikan respons kosong atau format yang tidak dikenali."
-                    ) from exc
-
+                    # Do not retry here: quota errors should immediately fall back.
+                    raise AIProviderError(f"Gemini HTTP {response.status}")
+                data = await response.json(content_type=None)
+                parts = data["candidates"][0]["content"]["parts"]
+                answer = "\n".join(
+                    part.get("text", "") for part in parts
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                ).strip()
                 if not answer:
                     feedback = data.get("promptFeedback", {}).get("blockReason")
                     if feedback:
-                        raise AIProviderError(
-                            f"Permintaan tidak dapat diproses oleh filter keamanan Gemini ({feedback})."
-                        )
-                    raise AIProviderError("Gemini mengembalikan jawaban kosong.")
-                return answer, "Gemini"
+                        raise AIProviderError(f"Gemini diblokir filter keamanan ({feedback})")
+                    raise AIProviderError("Gemini mengembalikan jawaban kosong")
+                return answer
         except AIProviderError:
             raise
-        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-            error = AIProviderError(f"Koneksi ke Gemini gagal: {type(exc).__name__}")
-            error.temporary = True
-            raise error from exc
+        except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as exc:
+            raise AIProviderError(f"Gemini gagal ({type(exc).__name__})") from exc
 
-    async def _generate_openrouter(self, history: list[dict], question: str) -> tuple[str, str]:
-        model = self.settings.openrouter_model or "openrouter/free"
-        url = "https://openrouter.ai/api/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.settings.openrouter_api_key}",
-            "Content-Type": "application/json",
-            "X-Title": "Fumi Discord Bot",
-        }
+    async def _generate_groq(self, history: list[dict], question: str) -> str:
+        model = self.settings.groq_model
+        if not model:
+            raise AIProviderError("GROQ_MODEL belum diisi")
+
+        messages = [{"role": "system", "content": self.settings.system_prompt}]
+        for item in history:
+            role = item.get("role")
+            content = item.get("content", "")
+            if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+                messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": question})
+
         payload = {
             "model": model,
-            "messages": self._history_to_messages(
-                history, self.settings.system_prompt, question
-            ),
+            "messages": messages,
             "temperature": self.settings.temperature,
-            "max_tokens": self.settings.max_output_tokens,
+            "max_completion_tokens": self.settings.max_output_tokens,
         }
-
         try:
-            async with self.session.post(url, headers=headers, json=payload) as response:
-                body = await response.text()
+            async with self.session.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self.settings.groq_api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            ) as response:
                 if response.status >= 400:
-                    raise AIProviderError(
-                        f"Provider cadangan HTTP {response.status}: {body[:500]}"
-                    )
-                try:
-                    data = await response.json(content_type=None)
-                    answer = data["choices"][0]["message"]["content"]
-                except (ValueError, KeyError, IndexError, TypeError) as exc:
-                    raise AIProviderError(
-                        "Provider cadangan mengembalikan format respons yang tidak dikenali."
-                    ) from exc
-
+                    raise AIProviderError(f"Groq HTTP {response.status}")
+                data = await response.json(content_type=None)
+                answer = data["choices"][0]["message"]["content"]
                 if not isinstance(answer, str) or not answer.strip():
-                    raise AIProviderError("Provider cadangan mengembalikan jawaban kosong.")
-                return answer.strip(), f"OpenRouter ({model})"
+                    raise AIProviderError("Groq mengembalikan jawaban kosong")
+                return answer.strip()
         except AIProviderError:
             raise
-        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
-            raise AIProviderError(
-                f"Koneksi ke provider cadangan gagal: {type(exc).__name__}"
-            ) from exc
+        except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as exc:
+            raise AIProviderError(f"Groq gagal ({type(exc).__name__})") from exc
