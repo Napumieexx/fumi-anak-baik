@@ -4,7 +4,6 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-
 def _int_env(name: str, default: int) -> int:
     try:
         return int(os.getenv(name, str(default)))
