@@ -55,7 +55,6 @@ def configure_safe_dave_logging():
         handler._fumi_dave_handler = True
         logger.addHandler(handler)
 
-
 configure_safe_dave_logging()
 
 # =========================
