@@ -5,6 +5,7 @@ from .settings import AISettings
 class AIProviderError(RuntimeError):
     pass
 
+
 class ProviderManager:
     """Gemini primary with Groq automatic fallback; uses REST APIs only."""
 
