@@ -40,7 +40,6 @@ class SafeDaveLogFilter(logging.Filter):
         message_template = record.msg if isinstance(record.msg, str) else ""
         return message_template.startswith(self.SAFE_PREFIXES)
 
-
 def configure_safe_dave_logging():
     logger = logging.getLogger("discord.gateway")
     logger.setLevel(logging.DEBUG)
