@@ -9,7 +9,8 @@ from .provider import ProviderManager, AIProviderError
 from .settings import load_settings
 from .storage import AIStorage
 
-MENTION_RE = re.compile(r"<@!?\d+>")
+MENTION_RE = re.compile(r"<@!?\\d+>")
+
 
 class FumiAICog(commands.Cog):
     def __init__(self, bot: commands.Bot):
@@ -25,7 +26,7 @@ class FumiAICog(commands.Cog):
         timeout = aiohttp.ClientTimeout(total=90, connect=15)
         self.session = aiohttp.ClientSession(timeout=timeout)
         self.provider = ProviderManager(self.settings, self.session)
-        print("[Fumi AI] Core siap. Provider akan diverifikasi saat dipakai.")
+        print("[Fumi AI] Core siap. Shared memory aktif per server.")
 
     async def cog_unload(self):
         if self.session and not self.session.closed:
@@ -43,16 +44,24 @@ class FumiAICog(commands.Cog):
         self.cooldowns[user_id] = now
         return True
 
-    async def _answer(self, guild_id: int, channel_id: int, user_id: int,
-                      question: str) -> tuple[str, str]:
+    async def _answer(
+        self,
+        guild_id: int,
+        user_name: str,
+        question: str
+    ) -> tuple[str, str]:
         if not self.provider:
             raise AIProviderError("Layanan AI belum siap.")
+
         history = await self.storage.get_history(
-            guild_id, channel_id, user_id, self.settings.max_history_messages
+            guild_id, self.settings.max_history_messages
         )
         answer, provider_name = await self.provider.generate(history, question)
         await self.storage.add_exchange(
-            guild_id, channel_id, user_id, question, answer,
+            guild_id,
+            user_name,
+            question,
+            answer,
             self.settings.max_history_messages
         )
         return answer, provider_name
@@ -60,13 +69,13 @@ class FumiAICog(commands.Cog):
     def _make_embed(self, answer: str, provider_name: str) -> discord.Embed:
         description = answer[:3950]
         if len(answer) > 3950:
-            description = answer[:3900].rstrip() + "\n\n…(jawaban dipotong)"
+            description = answer[:3900].rstrip() + "\\n\\n…(jawaban dipotong)"
         embed = discord.Embed(
             title="Fumi AI",
             description=description,
             color=discord.Color.blurple()
         )
-        embed.set_footer(text=f"Fumi AI • Provider: {provider_name}")
+        embed.set_footer(text=f"Fumi AI • Provider: {provider_name} • Shared Memory")
         return embed
 
     async def _send_answer(self, ctx: commands.Context, question: str):
@@ -80,14 +89,18 @@ class FumiAICog(commands.Cog):
             await ctx.reply("Tunggu 5 detik sebelum bertanya lagi.", mention_author=False, delete_after=5)
             return
         if not question.strip():
-            await ctx.reply("Tuliskan pertanyaan setelah command. Contoh: `!ask apa itu black hole?`",
-                            mention_author=False)
+            await ctx.reply(
+                "Tuliskan pertanyaan setelah command. Contoh: `!ask apa itu black hole?`",
+                mention_author=False
+            )
             return
 
         async with ctx.typing():
             try:
                 answer, provider_name = await self._answer(
-                    ctx.guild.id, ctx.channel.id, ctx.author.id, question.strip()
+                    ctx.guild.id,
+                    ctx.author.display_name,
+                    question.strip()
                 )
                 await ctx.reply(
                     embed=self._make_embed(answer, provider_name),
@@ -102,25 +115,33 @@ class FumiAICog(commands.Cog):
                 )
             except Exception as exc:
                 print(f"[Fumi AI] Unexpected error: {type(exc).__name__}: {exc}")
-                await ctx.reply("⚠️ Terjadi kesalahan internal saat memproses pertanyaan.",
-                                mention_author=False)
+                await ctx.reply(
+                    "⚠️ Terjadi kesalahan internal saat memproses pertanyaan.",
+                    mention_author=False
+                )
 
     @commands.command(name="ask", aliases=["tanya", "ai"])
     async def ask(self, ctx: commands.Context, *, question: str = ""):
-        """Bertanya langsung kepada Fumi AI. Contoh: !ask apa itu black hole?"""
+        """Bertanya kepada Fumi dengan memori bersama server."""
         await self._send_answer(ctx, question)
 
     @commands.command(name="ai-reset", aliases=["aireset"])
     async def ai_reset(self, ctx: commands.Context):
-        """Hapus riwayat AI milikmu di channel ini."""
-        if ctx.guild is None or ctx.channel is None:
-            await ctx.reply("Command ini hanya tersedia di channel server.", mention_author=False)
+        """Hapus seluruh memori AI bersama di server (khusus administrator)."""
+        if ctx.guild is None:
+            await ctx.reply("Command ini hanya tersedia di server.", mention_author=False)
             return
-        deleted = await self.storage.clear_history(
-            ctx.guild.id, ctx.channel.id, ctx.author.id
-        )
+
+        if not ctx.author.guild_permissions.administrator:
+            await ctx.reply(
+                "Hanya administrator server yang boleh menghapus memori bersama Fumi.",
+                mention_author=False
+            )
+            return
+
+        deleted = await self.storage.clear_history(ctx.guild.id)
         await ctx.reply(
-            f"Riwayat Fumi AI di channel ini berhasil dihapus ({deleted} pesan).",
+            f"Memori bersama Fumi untuk server ini berhasil dihapus ({deleted} pesan).",
             mention_author=False
         )
 
@@ -132,6 +153,7 @@ class FumiAICog(commands.Cog):
             return
         if not self._channel_allowed(message.channel.id):
             return
+
         question = MENTION_RE.sub("", message.content).strip()
         if not question:
             await message.reply(
@@ -146,10 +168,13 @@ class FumiAICog(commands.Cog):
                 delete_after=5
             )
             return
+
         async with message.channel.typing():
             try:
                 answer, provider_name = await self._answer(
-                    message.guild.id, message.channel.id, message.author.id, question
+                    message.guild.id,
+                    message.author.display_name,
+                    question
                 )
                 await message.reply(
                     embed=self._make_embed(answer, provider_name),
@@ -168,6 +193,7 @@ class FumiAICog(commands.Cog):
                     "⚠️ Terjadi kesalahan internal saat memproses pertanyaan.",
                     mention_author=False
                 )
+
 
 async def setup(bot: commands.Bot):
     await bot.add_cog(FumiAICog(bot))
