@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
 def _int_env(name: str, default: int) -> int:
     try:
         return int(os.getenv(name, str(default)))
@@ -36,6 +37,7 @@ class AISettings:
     gemini_model: str
     groq_api_key: str
     groq_model: str
+    tavily_api_key: str
     max_history_messages: int
     max_output_tokens: int
     temperature: float
@@ -49,6 +51,7 @@ def load_settings() -> AISettings:
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip(),
         groq_api_key=os.getenv("GROQ_API_KEY", "").strip(),
         groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip(),
+        tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
         max_history_messages=max(2, min(_int_env("AI_MAX_HISTORY_MESSAGES", 12), 30)),
         max_output_tokens=max(200, min(_int_env("AI_MAX_OUTPUT_TOKENS", 1200), 4000)),
         temperature=max(0.0, min(_float_env("AI_TEMPERATURE", 0.7), 2.0)),
