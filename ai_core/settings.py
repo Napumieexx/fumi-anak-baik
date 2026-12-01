@@ -35,9 +35,8 @@ def _channel_ids() -> set[int]:
 class AISettings:
     gemini_api_key: str
     gemini_model: str
-    openrouter_api_key: str
-    openrouter_model: str
-    tavily_api_key: str
+    groq_api_key: str
+    groq_model: str
     max_history_messages: int
     max_output_tokens: int
     temperature: float
@@ -48,10 +47,9 @@ class AISettings:
 def load_settings() -> AISettings:
     return AISettings(
         gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip(),
-        openrouter_api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
-        openrouter_model=os.getenv("OPENROUTER_MODEL", "openrouter/free").strip(),
-        tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
+        gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip(),
+        groq_api_key=os.getenv("GROQ_API_KEY", "").strip(),
+        groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip(),
         max_history_messages=max(2, min(_int_env("AI_MAX_HISTORY_MESSAGES", 12), 30)),
         max_output_tokens=max(200, min(_int_env("AI_MAX_OUTPUT_TOKENS", 1200), 4000)),
         temperature=max(0.0, min(_float_env("AI_TEMPERATURE", 0.7), 2.0)),
