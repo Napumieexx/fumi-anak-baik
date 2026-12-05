@@ -119,3 +119,17 @@ class AIStorage:
             )
             await db.commit()
             return cursor.rowcount
+
+    async def clear_server_memory(self, guild_id: int) -> tuple[int, int]:
+        """Clear all personal histories and shared context for one server."""
+        async with aiosqlite.connect(self.path) as db:
+            personal = await db.execute(
+                "DELETE FROM ai_history WHERE guild_id=?",
+                (guild_id,)
+            )
+            shared = await db.execute(
+                "DELETE FROM ai_shared_context WHERE guild_id=?",
+                (guild_id,)
+            )
+            await db.commit()
+            return personal.rowcount, shared.rowcount
