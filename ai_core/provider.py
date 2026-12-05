@@ -13,12 +13,13 @@ class ProviderManager:
         self.settings = settings
         self.session = session
 
-    async def generate(self, history: list[dict], question: str) -> tuple[str, str]:
+    async def generate(self, history: list[dict], question: str, *, system_prompt: str | None = None) -> tuple[str, str]:
+        active_system_prompt = system_prompt if system_prompt is not None else self.settings.system_prompt
         errors: list[str] = []
 
         if self.settings.gemini_api_key:
             try:
-                answer = await self._generate_gemini(history, question)
+                answer = await self._generate_gemini(history, question, active_system_prompt)
                 return answer, "Gemini"
             except AIProviderError as exc:
                 errors.append(str(exc))
@@ -27,7 +28,7 @@ class ProviderManager:
 
         if self.settings.groq_api_key:
             try:
-                answer = await self._generate_groq(history, question)
+                answer = await self._generate_groq(history, question, active_system_prompt)
                 return answer, f"Groq ({self.settings.groq_model})"
             except AIProviderError as exc:
                 errors.append(str(exc))
@@ -40,7 +41,7 @@ class ProviderManager:
             "Semua provider AI gagal. Gemini: " + summary[:650]
         )
 
-    async def _generate_gemini(self, history: list[dict], question: str) -> str:
+    async def _generate_gemini(self, history: list[dict], question: str, system_prompt: str) -> str:
         model = self.settings.gemini_model
         if not model:
             raise AIProviderError("GEMINI_MODEL belum diisi")
@@ -62,7 +63,7 @@ class ProviderManager:
             f"{model}:generateContent"
         )
         payload = {
-            "systemInstruction": {"parts": [{"text": self.settings.system_prompt}]},
+            "systemInstruction": {"parts": [{"text": system_prompt}]},
             "contents": contents,
             "generationConfig": {
                 "temperature": self.settings.temperature,
@@ -95,12 +96,12 @@ class ProviderManager:
         except (aiohttp.ClientError, TimeoutError, ValueError, KeyError, IndexError, TypeError) as exc:
             raise AIProviderError(f"Gemini gagal ({type(exc).__name__})") from exc
 
-    async def _generate_groq(self, history: list[dict], question: str) -> str:
+    async def _generate_groq(self, history: list[dict], question: str, system_prompt: str) -> str:
         model = self.settings.groq_model
         if not model:
             raise AIProviderError("GROQ_MODEL belum diisi")
 
-        messages = [{"role": "system", "content": self.settings.system_prompt}]
+        messages = [{"role": "system", "content": system_prompt}]
         for item in history:
             role = item.get("role")
             content = item.get("content", "")
