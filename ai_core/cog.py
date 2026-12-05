@@ -48,7 +48,8 @@ class FumiAICog(commands.Cog):
         return True
 
     async def _answer(self, guild_id: int, channel_id: int, user_id: int,
-                      display_name: str, question: str) -> tuple[str, str]:
+                      username: str, display_name: str, guild_name: str,
+                      channel_name: str, question: str) -> tuple[str, str]:
         if not self.provider:
             raise AIProviderError("Layanan AI belum siap.")
 
@@ -73,7 +74,23 @@ class FumiAICog(commands.Cog):
                 f"({display_name}, Discord User ID: {user_id}):\n{question}"
             )
 
-        answer, provider_name = await self.provider.generate(history, contextual_question)
+        # Discord supplies these fields directly; the model must use them rather than guess.
+        identity_prompt = (
+            self.settings.system_prompt
+            + "\n\nIDENTITAS PENGGUNA DISCORD SAAT INI (DATA RESMI DARI DISCORD):"
+            + f"\n- Username: {username}"
+            + f"\n- Display Name: {display_name}"
+            + f"\n- Discord User ID: {user_id}"
+            + f"\n- Server: {guild_name}"
+            + f"\n- Channel: #{channel_name}"
+            + "\nJika pengguna bertanya siapa dirinya, username, display name, atau ID-nya, "
+              "jawab berdasarkan data di atas. Jangan mengatakan tidak punya akses ke "
+              "username, dan jangan menebak atau mengarang data. Bedakan identitas "
+              "pengguna saat ini dari anggota lain dalam konteks bersama."
+        )
+        answer, provider_name = await self.provider.generate(
+            history, contextual_question, system_prompt=identity_prompt
+        )
         await self.storage.add_exchange(
             guild_id, channel_id, user_id, display_name, question, answer,
             self.settings.max_history_messages
@@ -109,7 +126,8 @@ class FumiAICog(commands.Cog):
             try:
                 answer, provider_name = await self._answer(
                     ctx.guild.id, ctx.channel.id, ctx.author.id,
-                    ctx.author.display_name, question.strip()
+                    ctx.author.name, ctx.author.display_name, ctx.guild.name,
+                    getattr(ctx.channel, "name", "unknown"), question.strip()
                 )
                 await ctx.reply(
                     embed=self._make_embed(answer, provider_name), mention_author=False,
@@ -177,7 +195,8 @@ class FumiAICog(commands.Cog):
             try:
                 answer, provider_name = await self._answer(
                     message.guild.id, message.channel.id, message.author.id,
-                    message.author.display_name, question
+                    message.author.name, message.author.display_name, message.guild.name,
+                    getattr(message.channel, "name", "unknown"), question
                 )
                 await message.reply(
                     embed=self._make_embed(answer, provider_name), mention_author=False,
