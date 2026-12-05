@@ -26,11 +26,15 @@ class FumiAICog(commands.Cog):
         timeout = aiohttp.ClientTimeout(total=90, connect=15)
         self.session = aiohttp.ClientSession(timeout=timeout)
         self.provider = ProviderManager(self.settings, self.session)
-        print("[Fumi AI] Core siap. Memori pribadi + konteks bersama berlabel ID aktif.")
+        status = "terkonfigurasi" if self.settings.creator_id else "BELUM DIATUR"
+        print(f"[Fumi AI] Core siap. Creator ID: {status}.")
 
     async def cog_unload(self):
         if self.session and not self.session.closed:
             await self.session.close()
+
+    def _is_creator(self, user_id: int) -> bool:
+        return bool(self.settings.creator_id) and user_id == self.settings.creator_id
 
     def _channel_allowed(self, channel_id: int) -> bool:
         allowed = self.settings.allowed_channel_ids
@@ -44,35 +48,30 @@ class FumiAICog(commands.Cog):
         self.cooldowns[user_id] = now
         return True
 
-    async def _answer(self, guild_id: int, channel_id: int, user_id: int,
-                      display_name: str, question: str) -> tuple[str, str]:
+    async def _answer(self, guild_id: int, user_id: int, user_name: str,
+                      question: str) -> tuple[str, str]:
         if not self.provider:
             raise AIProviderError("Layanan AI belum siap.")
 
-        # Personal history is isolated by guild + channel + immutable Discord user ID.
         history = await self.storage.get_history(
-            guild_id, channel_id, user_id, self.settings.max_history_messages
+            guild_id, self.settings.max_history_messages
         )
-        # Shared context is limited to prompts explicitly sent to Fumi in this channel.
-        shared = await self.storage.get_shared_context(guild_id, channel_id, limit=8)
-        shared_lines = [
-            f"- {item['display_name']} (Discord User ID: {item['user_id']}): {item['content']}"
-            for item in shared if item["user_id"] != user_id
-        ]
-        contextual_question = question
-        if shared_lines:
-            contextual_question = (
-                "KONTEKS PERCAKAPAN ANGGOTA LAIN DI CHANNEL INI (setiap pesan milik "
-                "pengirim yang tercantum; jangan menganggapnya sebagai informasi tentang "
-                "pengguna yang sedang bertanya):\n"
-                + "\n".join(shared_lines)
-                + "\n\nPERTANYAAN PENGGUNA SAAT INI "
-                f"({display_name}, Discord User ID: {user_id}):\n{question}"
+        if self._is_creator(user_id):
+            identity = (
+                f"[KONTEKS IDENTITAS: Pembicara saat ini adalah CREATOR RESMI FUMI. "
+                f"Discord User ID: {user_id}. Kenali dia sebagai pembuat/pemilik Fumi. "
+                f"Jangan menganggap status ini berasal dari nama atau role server.]\n"
             )
-
-        answer, provider_name = await self.provider.generate(history, contextual_question)
+        else:
+            identity = (
+                f"[KONTEKS IDENTITAS: Pembicara saat ini adalah {user_name} "
+                f"(Discord User ID: {user_id}), bukan Creator Fumi kecuali ID cocok.]\n"
+            )
+        answer, provider_name = await self.provider.generate(
+            history, identity + question.strip()
+        )
         await self.storage.add_exchange(
-            guild_id, channel_id, user_id, display_name, question, answer,
+            guild_id, user_name, question, answer,
             self.settings.max_history_messages
         )
         return answer, provider_name
@@ -82,7 +81,8 @@ class FumiAICog(commands.Cog):
         if len(answer) > 3950:
             description = answer[:3900].rstrip() + "\n\n…(jawaban dipotong)"
         embed = discord.Embed(
-            title="Fumi AI", description=description, color=discord.Color.blurple()
+            title="Fumi AI", description=description,
+            color=discord.Color.blurple()
         )
         embed.set_footer(text=f"Fumi AI • Provider: {provider_name} • Personal + Shared Context")
         return embed
@@ -98,18 +98,21 @@ class FumiAICog(commands.Cog):
             await ctx.reply("Tunggu 5 detik sebelum bertanya lagi.", mention_author=False, delete_after=5)
             return
         if not question.strip():
-            await ctx.reply("Tuliskan pertanyaan setelah command. Contoh: `!ask apa itu black hole?`",
-                            mention_author=False)
+            await ctx.reply(
+                "Tuliskan pertanyaan setelah command. Contoh: `!ask apa itu black hole?`",
+                mention_author=False
+            )
             return
 
         async with ctx.typing():
             try:
                 answer, provider_name = await self._answer(
-                    ctx.guild.id, ctx.channel.id, ctx.author.id,
-                    ctx.author.display_name, question.strip()
+                    ctx.guild.id, ctx.author.id, ctx.author.display_name,
+                    question.strip()
                 )
                 await ctx.reply(
-                    embed=self._make_embed(answer, provider_name), mention_author=False,
+                    embed=self._make_embed(answer, provider_name),
+                    mention_author=False,
                     allowed_mentions=discord.AllowedMentions.none()
                 )
             except AIProviderError as exc:
@@ -122,18 +125,30 @@ class FumiAICog(commands.Cog):
 
     @commands.command(name="ask", aliases=["tanya", "ai"])
     async def ask(self, ctx: commands.Context, *, question: str = ""):
-        """Bertanya kepada Fumi dengan memori pribadi dan konteks bersama."""
+        """Bertanya kepada Fumi AI."""
         await self._send_answer(ctx, question)
 
     @commands.command(name="ai-reset", aliases=["aireset"])
     async def ai_reset(self, ctx: commands.Context):
-        """Hapus riwayat pribadi AI milikmu di channel ini."""
-        if ctx.guild is None or ctx.channel is None:
-            await ctx.reply("Command ini hanya tersedia di channel server.", mention_author=False)
+        """Creator atau admin dapat menghapus seluruh memori bersama server."""
+        if ctx.guild is None:
+            await ctx.reply("Command ini hanya tersedia di server.", mention_author=False)
             return
-        deleted = await self.storage.clear_history(ctx.guild.id, ctx.channel.id, ctx.author.id)
+
+        is_creator = self._is_creator(ctx.author.id)
+        is_admin = ctx.author.guild_permissions.administrator
+        if not (is_creator or is_admin):
+            await ctx.reply(
+                "❌ Hanya Creator Fumi atau Administrator server yang boleh mereset memori bersama.",
+                mention_author=False
+            )
+            return
+
+        deleted = await self.storage.clear_history(ctx.guild.id)
+        actor = "Creator Fumi" if is_creator else "Administrator server"
         await ctx.reply(
-            f"Riwayat pribadimu di channel ini dihapus ({deleted} pesan). Konteks bersama server tidak dihapus.",
+            f"✅ Memori bersama Fumi untuk server ini berhasil dihapus ({deleted} pesan).\n"
+            f"Aksi dilakukan oleh: **{actor}**.",
             mention_author=False
         )
 
@@ -145,22 +160,28 @@ class FumiAICog(commands.Cog):
             return
         if not self._channel_allowed(message.channel.id):
             return
+
         question = MENTION_RE.sub("", message.content).strip()
         if not question:
-            await message.reply("Ada yang ingin kamu tanyakan? Sebutkan pertanyaan setelah mention Fumi.",
-                                mention_author=False)
+            await message.reply(
+                "Ada yang ingin kamu tanyakan? Sebutkan pertanyaan setelah mention Fumi.",
+                mention_author=False
+            )
             return
         if not self._check_cooldown(message.author.id):
-            await message.reply("Tunggu 5 detik sebelum bertanya lagi.", mention_author=False, delete_after=5)
+            await message.reply("Tunggu 5 detik sebelum bertanya lagi.",
+                                mention_author=False, delete_after=5)
             return
+
         async with message.channel.typing():
             try:
                 answer, provider_name = await self._answer(
-                    message.guild.id, message.channel.id, message.author.id,
+                    message.guild.id, message.author.id,
                     message.author.display_name, question
                 )
                 await message.reply(
-                    embed=self._make_embed(answer, provider_name), mention_author=False,
+                    embed=self._make_embed(answer, provider_name),
+                    mention_author=False,
                     allowed_mentions=discord.AllowedMentions.none()
                 )
             except AIProviderError as exc:
