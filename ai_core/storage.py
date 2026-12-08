@@ -46,6 +46,15 @@ class AIStorage:
                 CREATE INDEX IF NOT EXISTS idx_ai_shared_context_channel
                 ON ai_shared_context(guild_id, channel_id, id)
             """)
+            # Provider preference is server-wide and survives bot restarts.
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS ai_server_settings (
+                    guild_id INTEGER PRIMARY KEY,
+                    provider_mode TEXT NOT NULL DEFAULT 'auto'
+                        CHECK(provider_mode IN ('auto', 'gemini', 'groq', 'deepseek')),
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
             await db.commit()
 
     async def get_history(self, guild_id: int, channel_id: int, user_id: int, limit: int):
@@ -133,3 +142,28 @@ class AIStorage:
             )
             await db.commit()
             return personal.rowcount, shared.rowcount
+
+
+    async def get_provider_mode(self, guild_id: int) -> str:
+        async with aiosqlite.connect(self.path) as db:
+            cursor = await db.execute(
+                "SELECT provider_mode FROM ai_server_settings WHERE guild_id=?",
+                (guild_id,)
+            )
+            row = await cursor.fetchone()
+        return row[0] if row else "auto"
+
+    async def set_provider_mode(self, guild_id: int, mode: str) -> None:
+        mode = mode.lower().strip()
+        if mode not in {"auto", "gemini", "groq", "deepseek"}:
+            raise ValueError("Provider mode tidak valid.")
+        async with aiosqlite.connect(self.path) as db:
+            await db.execute(
+                """INSERT INTO ai_server_settings (guild_id, provider_mode)
+                   VALUES (?, ?)
+                   ON CONFLICT(guild_id) DO UPDATE SET
+                     provider_mode=excluded.provider_mode,
+                     updated_at=CURRENT_TIMESTAMP""",
+                (guild_id, mode)
+            )
+            await db.commit()
