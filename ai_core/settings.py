@@ -37,6 +37,8 @@ class AISettings:
     gemini_model: str
     groq_api_key: str
     groq_model: str
+    deepseek_api_key: str
+    deepseek_model: str
     tavily_api_key: str
     max_history_messages: int
     max_output_tokens: int
@@ -52,6 +54,8 @@ def load_settings() -> AISettings:
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip(),
         groq_api_key=os.getenv("GROQ_API_KEY", "").strip(),
         groq_model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b").strip(),
+        deepseek_api_key=os.getenv("DEEPSEEK_API_KEY", "").strip(),
+        deepseek_model=os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip(),
         tavily_api_key=os.getenv("TAVILY_API_KEY", "").strip(),
         max_history_messages=max(2, min(_int_env("AI_MAX_HISTORY_MESSAGES", 12), 30)),
         max_output_tokens=max(200, min(_int_env("AI_MAX_OUTPUT_TOKENS", 1200), 4000)),
