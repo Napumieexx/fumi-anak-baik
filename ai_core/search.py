@@ -187,7 +187,10 @@ class FumiSearchCommands(commands.Cog):
                     "Jangan menyatakan sudah memverifikasi isi halaman penuh; yang tersedia hanya hasil pencarian.\n\n"
                     f"SUMBER:\n{source_text}"
                 )
-                answer, provider_name = await self.ai.provider.generate([], prompt)
+                provider_mode = await self.ai.storage.get_provider_mode(ctx.guild.id)
+                answer, provider_name = await self.ai.provider.generate(
+                    [], prompt, provider_mode=provider_mode
+                )
                 embed = discord.Embed(
                     title=title,
                     description=answer[:3900],
