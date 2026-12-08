@@ -96,8 +96,10 @@ class FumiAICog(commands.Cog):
               "username, dan jangan menebak atau mengarang data. Bedakan identitas "
               "pengguna saat ini dari anggota lain dalam konteks bersama."
         )
+        provider_mode = await self.storage.get_provider_mode(guild_id)
         answer, provider_name = await self.provider.generate(
-            history, contextual_question, system_prompt=identity_prompt
+            history, contextual_question, system_prompt=identity_prompt,
+            provider_mode=provider_mode
         )
         await self.storage.add_exchange(
             guild_id, channel_id, user_id, display_name, question, answer,
@@ -153,6 +155,48 @@ class FumiAICog(commands.Cog):
     async def ask(self, ctx: commands.Context, *, question: str = ""):
         """Bertanya kepada Fumi dengan memori pribadi dan konteks bersama."""
         await self._send_answer(ctx, question)
+
+    @commands.command(name="ai-provider", aliases=["aiprovider"])
+    async def ai_provider(self, ctx: commands.Context, mode: str = ""):
+        """Lihat atau ubah provider AI untuk seluruh server."""
+        if ctx.guild is None:
+            await ctx.reply("Command ini hanya tersedia di server.", mention_author=False)
+            return
+
+        current = await self.storage.get_provider_mode(ctx.guild.id)
+        if not mode:
+            await ctx.reply(
+                f"Provider server saat ini: **{current.upper()}**\\n"
+                "Pilihan: `auto`, `gemini`, `groq`, `deepseek`.\\n"
+                "Contoh: `!ai-provider deepseek`",
+                mention_author=False
+            )
+            return
+
+        mode = mode.lower().strip()
+        if mode not in {"auto", "gemini", "groq", "deepseek"}:
+            await ctx.reply(
+                "Pilihan tidak valid. Gunakan `auto`, `gemini`, `groq`, atau `deepseek`.",
+                mention_author=False
+            )
+            return
+
+        if not (self._is_creator(ctx.author.id) or ctx.author.guild_permissions.administrator):
+            await ctx.reply(
+                "❌ Hanya Creator Fumi atau Administrator server yang dapat mengubah provider.",
+                mention_author=False
+            )
+            return
+
+        await self.storage.set_provider_mode(ctx.guild.id, mode)
+        if mode == "auto":
+            fallback_info = "Urutan otomatis: Gemini → Groq → DeepSeek."
+        else:
+            fallback_info = f"Prioritas: {mode.title()}, lalu provider lain sebagai fallback."
+        await ctx.reply(
+            f"✅ Provider AI server diubah menjadi **{mode.upper()}**.\\n{fallback_info}",
+            mention_author=False
+        )
 
     @commands.command(name="ai-reset", aliases=["aireset"])
     async def ai_reset(self, ctx: commands.Context):
