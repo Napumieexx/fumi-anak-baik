@@ -290,14 +290,17 @@ async def on_message(message):
         except discord.HTTPException as error:
             print(f"Gagal mengirim warning: {error}")
 
-        # LOG MODERATOR
+
+#=======================
+# LOG MODERATOR
+#=======================
         detected_names = ", ".join(
             f"{item['matched']} ({item['similarity']:.0f}%)"
             for item in detected
         )
 
         embed = discord.Embed(
-            title="🚨 Moderation Log",
+            title="⚠️ᴛᴏxɪᴄ ᴀʟᴇʀᴛ",
             color=discord.Color.orange(),
             description=(
                 f"**User:** {message.author.mention}\n"
