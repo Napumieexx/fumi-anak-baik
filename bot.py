@@ -300,7 +300,7 @@ async def on_message(message):
         )
 
         embed = discord.Embed(
-            title="⚠️ᴛᴏxɪᴄ ᴀʟᴇʀᴛ",
+            title="⚠️|Toxic Alert",
             color=discord.Color.orange(),
             description=(
                 f"**User:** {message.author.mention}\n"
